@@ -34,6 +34,11 @@ resto sin error:
   `tool_choice` y el bloque `vertex`. `response_format` se ignora (usa
   `vertex.response_schema`), y los mensajes `system` se envían como turnos de usuario. Consulta
   [Otros campos de la petición](../guides/native-vertex.md#other-request-fields).
+- En el **carril estándar**, Gemini no recibe de vuelta los ids de las llamadas a herramientas.
+  El `tool_call_id` de un mensaje de herramienta llega a Gemini como `functionResponse.name`, no
+  como el nombre de la función ni como `functionResponse.id`, así que las llamadas paralelas a una
+  misma función no se pueden emparejar con sus resultados. El carril Vertex nativo sí devuelve
+  los ids.
 - Los fragmentos del streaming no llevan `usage`. Los recuentos de tokens van al registro de
   costes y a las métricas.
 - Los cuerpos de las peticiones están limitados a 2 MB. Envía los medios grandes a Vertex AI

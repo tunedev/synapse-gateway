@@ -33,6 +33,10 @@ without an error:
   the `vertex` block are forwarded. `response_format` is ignored (use
   `vertex.response_schema`), and `system` messages are sent as user turns. See
   [Other request fields](../guides/native-vertex.md#other-request-fields).
+- On the **standard lane**, Gemini gets no tool-call ids back. A tool message's `tool_call_id`
+  reaches Gemini as `functionResponse.name`, not as the function name or `functionResponse.id`,
+  so parallel calls to one function cannot be matched to their results. The native Vertex lane
+  sends the ids back.
 - Streamed chunks carry no `usage`. Token counts go to the ledger and the metrics instead.
 - Request bodies are limited to 2 MB. Send large media to Vertex AI by Cloud Storage URI.
 
