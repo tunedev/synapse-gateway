@@ -9,15 +9,132 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Jev 2D (`harness × model`) UHP router (`config/harnesses.toml`)**: declares runtime capability catalogs under `[bases.<id>]` (`pi`, `claude-code`, `codex`, `hermes`, `systemone`), static UHP harness seeds under `[harnesses.<id>]`, and 2D `(profile × tier)` routing tables under `[harness_routes.<alias>]`. In a single TypeSafe System One (`/v1/systemone`) call (`profile` `choice`, `difficulty` `score`, `needs_reasoning` `noul`, and optional `needs_deep_horizon` `noul`), Synapse selects both the work archetype (`profile` → ordered harness bases) and the difficulty tier (`tier` → model legs, reasoning effort, `max_step`, and `timeout_seconds`), pre-filtering incompatible `(base, leg)` cells and ordering failover with `base` as the outer loop and `escalation_order(tiers.len(), start_tier)` as the inner loop. Continuation turns (`previous_response_id`) keep the session's `base` pinned while re-scoring difficulty so follow-up turns can down-shift to cheaper/faster tiers. Adds `GET /v1/harnesses`, `POST /v1/responses`, and `GET /v1/responses/{id}`, `x-synapse-harness-base`, `x-synapse-profile`, `x-synapse-profile-decided`, and `x-synapse-max-step` headers, `GatewayError::{HarnessMismatch, SessionBusy, ModelUnavailable, HarnessUnavailable}`, and `synapse_harness_routing_decisions_total`, `synapse_harness_turns_total`, and `synapse_harness_turn_duration_seconds` metrics.
+
+### Changed
+
+- `vertex_native::vertex_chunk_to_items` takes a third argument,
+  `&routing::tool_call_ids::ToolCallIds`, the stream's tool-call id source.
+
+### Fixed
+
+- Gemini tool-call ids the gateway mints are unique across responses on both
+  lanes. The native Vertex lane passes Gemini's `functionCall.id` through
+  unchanged when present and otherwise emits
+  `call_<32 hex>_<index>` instead of `call_<index>`. The standard lane
+  replaces genai's Gemini ids (`call#<fn>#<n>`) the same way, which also
+  stops two calls to one function in separate chunks from merging. Ids from
+  other providers pass through unchanged.
+- The native Vertex lane sends tool-call ids back to Gemini on the next turn:
+  an assistant `tool_calls[].id` becomes `functionCall.id` and a tool
+  message's `tool_call_id` becomes `functionResponse.id`, so parallel calls to
+  one function match their results.
+
+## [2.0.5] - 2026-10-26
+
+## [2.0.4] - 2026-10-26
+
+### Added
+
+- `secrets` matches an AWS secret access key after a label such as `aws_secret_access_key =` or `"SecretAccessKey":`, as pattern `aws_secret_key`.
+- Each guard match logs its policy, lane, direction, scanner, pattern id, byte span and effect under `synapse::guard`, never the matched text. Substring scanners (`ban_substrings`, `injection`) log pattern `-`.
+- An input block response names the pattern IDs of its blocking matches: `error.patterns` (array) on the OpenAI surface, `metadata.patterns` (comma-separated) on the Gemini passthrough. `ban_substrings` and `injection` add none.
+
+### Changed
+
+- `GatewayError::ContentBlocked` has a new `patterns: Vec<String>` field. Code that builds the variant, or matches it without `..`, must name it.
+
+### Fixed
+
+- `secrets` no longer matches the AWS key ID in a presigned URL's `X-Amz-Credential=` parameter, such as a Notion file link. A presigned URL never carries the secret key.
+
+## [2.0.3] - 2026-10-23
+
+## [2.0.1] - 2026-10-16
+
+### Added
+
+- Embedding aliases accept an optional `policy`.
+- `synapse_guard_scans_total`, `synapse_guard_matches_total` and `synapse_guard_scan_duration_seconds` carry a `lane` label: `chat`, `passthrough`, `embeddings`, `jev` or `write`. The gateway never emits `write`; library users pass `GuardLane::Write` when they guard content being written to storage.
+- `isolation_bypass` scanner (block): content that sets an `x-tenant-id`, `x-workspace-id`, `x-user-id` or `x-agent-id` header, names a `*.svc.cluster.local` or `*.svc.clusterset.local` host, or calls one with `curl`/`wget`. A literal header token in prose, such as `Set the X-Tenant-Id: header`, also matches; roll it out in an `observe` policy first.
+- `data_exfil` scanner (block): content that sets a `recursive` flag true alongside a `/fs/ls` call, or names a `cortex://<a>/<b>/` URI with no deeper path. Roll it out in an `observe` policy first.
+- Guard `action` (`block`, `mask` or `log`) on a scanner table. `mask` rewrites matches of `secrets`, `pii` and `ban_substrings` to `[REDACTED:<scanner>]` on every lane, and masked requests carry the `x-synapse-guard: masked` response header.
+- Guard metrics carry a `direction` label (`input`), and `synapse_guard_scans_total` has a `masked` outcome.
+- `Gateway::embed_routed` returns the embedding response with the guard decision; `Gateway::embed` is unchanged.
+- `server::apps` returns the API app and, unless the admin routes share the API port, a separate app for the A2A admin routes.
+- `GatewayBuilder::passthrough_models` sets which models the Gemini passthrough forwards; it defaults to `Routed`.
+- Guard `classifier` on a policy: TypeSafe Jev `noul` questions, answered through a route's `typesafe` legs, score the masked input after the scanners; in `observe` mode they score a masked copy. A score at or above a question's `threshold` matches as scanner `classifier.<name>`. Each classifier answer writes a ledger row, whether or not the request is blocked, with `lane = "guard"` and `op = "guard_classifier"`. Scores are recorded in `synapse_guard_classifier_score`, and a classifier that gives no answer records outcome `classifier_error` and logs one warning with the route, model and failure.
+- `GatewayError::GuardUnavailable`: `503` with code `guard_unavailable` when a classifier gives no answer under `on_error = "block"` in `block` mode.
+- `GatewayBuilder::guardrails` validates and compiles guardrail policies and their classifiers in `build`; a classifier needs `jev_native`. `build` fails when both `guard` and `guardrails` are set, or when an engine passed to `guard` has a policy with a classifier.
+- Output scanning: a policy's `output_scanners` screen the assistant text of `POST /v1/chat/completions` on the standard and native Vertex lanes, with the same `action` rules as `scanners`. A non-streaming reply is masked (`x-synapse-guard: masked`) or blocked (`200`, empty `content`, no tool calls, `finish_reason: "content_filter"`, `x-synapse-guard: blocked`). A streamed reply holds back the last `output_holdback_chars` characters (default `256`), and any match crossing that release point from its start, until they are screened; released text is not scanned again, and a blocking match anywhere in the held text blocks; a block ends the stream with a `content_filter` chunk, a `content_blocked` error event and `[DONE]`. Blocked replies record ledger status `blocked`, and guard metrics record one `direction="output"` scan per response, at the end of the reply, on a block or on disconnect. `output_scanners` rejects `prompt_injection`, which includes `role_override`. Jev-lane replies and hybrid extraction (`jev.extract`) results are not scanned.
+- Library API: `guard::GuardLane`, `guard::validate_guardrails`, and `config::GuardrailsMode`, `config::PassthroughModels` and `config::AdminAddr`.
+
+### Changed
+
+- **Breaking:** Guardrails now scan the Gemini passthrough, `POST /v1/embeddings` and the Jev passthrough under the route's `policy`, else `default`. A deployment that defines `default` scans these lanes after upgrading; give a route an `observe` policy or a policy with `scanners = []` to opt out. The Jev passthrough has no route and always scans under `default`.
+- **Breaking:** `SYNAPSE_GUARDRAILS=required` is the default: the gateway refuses to start when the guardrails file is missing or a route or embedding alias names an undefined policy. Set `SYNAPSE_GUARDRAILS=optional` for the previous behaviour.
+- **Breaking:** `SYNAPSE_PASSTHROUGH_MODELS=routed` is the default: the Gemini passthrough forwards only a route alias or a model that is a `vertex` leg of a route, and returns `404` otherwise. Set `SYNAPSE_PASSTHROUGH_MODELS=any` for the previous behaviour.
+- **Breaking:** The A2A admin endpoints (`/internal/a2a/*`) listen on `SYNAPSE_ADMIN_ADDR`, default `127.0.0.1:8081`, instead of the API port. Set `SYNAPSE_ADMIN_ADDR=shared` for the previous behaviour.
+- **Breaking:** The Gemini passthrough resolves a path model that is a route alias to that route first, and uses the route's leading `vertex` legs and policy. A deployment with a route named after a concrete model id now gets that route's legs and policy for that model, and `400` if the route has no leading `vertex` legs.
+- **Breaking:** Single-forward passthrough actions (`countTokens`, `embedContent`, `predict` and every other non-generation action) go to the matched leg's model and region instead of the path model in the provider's default region. A route that lists `{ provider = "vertex", model = "gemini-2.5-flash", region = "us" }` sends `gemini-2.5-flash:countTokens` to the `us` location, not `global`.
+- **Breaking:** The Gemini passthrough returns the gateway's own errors in Google's error shape (`error.status`, `error.details`) instead of the OpenAI shape. Upstream responses pass through unchanged.
+- **Breaking:** The Gemini passthrough returns `400` for a path model with characters other than `A-Z a-z 0-9 . _ -`, or an action with characters other than `A-Z a-z`.
+- **Breaking:** Library users: `GatewayMetrics::guard_scan` and `GatewayMetrics::guard_match` take a `lane` argument and a `direction` argument.
+- **Breaking:** Library users: `GuardEngine::guard` and `GuardEngine::guard_segments` are replaced by the async `GuardEngine::screen`, which takes mutable text leaves (`guard::leaves`) and returns `guard::Screened`: the classifier's answer, when one ran, and the `GuardDecision` or error.
+- **Breaking:** Library users: `FinishReason` has a `ContentFilter` variant and `StreamItem` has a `Blocked { policy, scanners }` variant, so exhaustive matches on either must handle them.
+- **Breaking:** Startup fails when one reported scanner name is configured by several scanner tables with different actions.
+- **Breaking:** Library users: `Config` has the public fields `guardrails_mode`, `passthrough_models` and `admin_addr`, and `RoutePlan` and `RoutingReport` have a public `guard` field (`masked` or `blocked`), so struct literals of these types must set them.
+- **Breaking:** Library users: `GuardEngine::from_config` fails on a policy that startup rejects: `action = "mask"` on a scanner that cannot mask, an input-only scanner in `output_scanners`, or `output_holdback_chars = 0`.
+- **Breaking:** A Gemini passthrough request that names a model id is screened under the policy of every route with a `vertex` leg for that model, not only the alphabetically first route's; a route without a policy adds `default`.
+- **Breaking:** The Gemini passthrough scans every action except `countTokens` and `computeTokens`, including `embedContent` and `batchEmbedContents`, reading embedding `content` and each entry of a batch body's `requests`. Any other action, such as `predict`, scans every string value in its body except encoded media (`bytesBase64Encoded`, `gcsUri`, `inlineData`, `fileData`).
+- **Breaking:** `synapse_guard_scans_total`, `synapse_guard_matches_total` and `synapse_guard_scan_duration_seconds` count the passthrough, embeddings and Jev lanes as well as chat, so totals and alert thresholds on them rise after upgrading. Filter on `{lane="chat"}` to reproduce the previous numbers.
+- Relicensed from AGPL-3.0-only to MPL-2.0 (Mozilla Public License 2.0).
+
+## [2.0.0] - 2026-09-29
+
+## [0.5.38] - 2026-09-28
+
+### Added
+
 - `telemetry` module: `GatewayMetrics` (all gateway instruments, built from any
   OpenTelemetry `Meter`; `GatewayMetrics::noop()` records nothing),
   `seconds_histogram` and `SECONDS_BUCKETS`; with the `server` feature,
   `install` (Prometheus registry plus optional OTLP/HTTP reader),
   `MetricsExporter` and `metrics_router`. `CircuitBreaker::attach_metrics`
   records breaker and retry metrics for breakers built outside a `Catalog`.
+- Jev router: routes with `strategy = "jev"` declare 2–10 difficulty tiers
+  (`[routes."x".jev_router]` plus `[[routes."x".tiers]]`); TypeSafe Jev scores
+  each request and Synapse serves it from the matching tier with its reasoning
+  effort (`reasoning_effort` on OpenAI-compatible legs, `thinkingBudget` on
+  native Vertex), escalating to harder tiers on failure and falling back to
+  `default_tier` on low confidence, timeout, or Jev errors. `effort = "none"`
+  sends nothing, so the model's default applies (dynamic thinking on Gemini
+  2.5 Pro/Flash, which can cost more than `minimal`). Tier names must be
+  printable ASCII; tier legs cannot use provider `typesafe`, and a `jev` route
+  requires the `typesafe` provider under strict validation (under lenient
+  validation it prunes inside tiers or downgrades to static). Per-request
+  `routing_strategy: "static"` override; `x-synapse-tier`,
+  `x-synapse-tier-decided`, `x-synapse-reasoning-effort` and
+  `x-synapse-routing-degraded` response headers; `route_decision` ledger rows;
+  a `synapse::routing` tracing event per planned request, plus a warning
+  (`error.kind` and the HTTP status or timeout only) when a Jev call fails or
+  times out;
+  `synapse_routing_decisions_total` and
+  `synapse_routing_decision_duration_seconds` metrics. `jev` routes never seed
+  the Gemini passthrough fallback chain. Public API:
+  `Gateway::chat_routed`, `GuardedStream::routing()`,
+  `routing::jev_router::RoutingReport`, `RouteTable::jev_route`.
 
 ### Changed
 
+- Every chat response now carries `x-synapse-routing` (`static` on plain
+  routes).
+- `routing_strategy` values other than `"static"` now return `400 Bad Request`
+  on static routes. Previously the field was ignored.
+- The standard lane now forwards a client-supplied `reasoning_effort` on every
+  route. A client `"none"` or an unparseable value is not forwarded.
+- `ChainLeg` gained a public `effort` field (never read from config), so
+  struct literals outside the crate need `..Default::default()`.
 - Metrics are recorded with OpenTelemetry (opentelemetry-rust 0.32) instead of
   the `metrics` crate. Prometheus output on `SYNAPSE_METRICS_ADDR` keeps the
   same series names and labels; setting `OTEL_EXPORTER_OTLP_ENDPOINT` also
@@ -38,25 +155,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   overflow is folded into an `otel_metric_overflow="true"` series.
 - `synapse_passthrough_total` from the Gemini passthrough now carries
   `provider="vertex"`, matching the Jev passthrough's label set.
-- `vertex_native::vertex_chunk_to_items` takes a third argument,
-  `&routing::tool_call_ids::ToolCallIds`, the stream's tool-call id source.
 
 ### Fixed
 
 - Grafana dashboard latency panels (`histogram_quantile` over
   `*_duration_seconds_bucket`) now show data; the previous exporter emitted
   summaries, so they were empty.
-- Gemini tool-call ids the gateway mints are unique across responses on both
-  lanes. The native Vertex lane passes Gemini's `functionCall.id` through
-  unchanged when present and otherwise emits
-  `call_<32 hex>_<index>` instead of `call_<index>`. The standard lane
-  replaces genai's Gemini ids (`call#<fn>#<n>`) the same way, which also
-  stops two calls to one function in separate chunks from merging. Ids from
-  other providers pass through unchanged.
-- The native Vertex lane sends tool-call ids back to Gemini on the next turn:
-  an assistant `tool_calls[].id` becomes `functionCall.id` and a tool
-  message's `tool_call_id` becomes `functionResponse.id`, so parallel calls to
-  one function match their results.
 
 ## [0.5.37] - 2026-09-26
 

@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 1.0.1
+
+- Relicensed from AGPL-3.0-only to MPL-2.0 (Mozilla Public License 2.0).
+
+## 1.0.0
+
+## 0.2.22
+
 - Fix OTLP metric export: `PeriodicReader` exports on its own thread with no tokio runtime, so the async reqwest client panicked ("no reactor running") on every export. `opentelemetry-otlp` now uses the blocking reqwest client (`default-features = false`, features `http-proto`, `metrics`, `reqwest-blocking-client`).
 
 ## 0.2.21
@@ -13,6 +21,8 @@
 ## 0.2.18
 
 ## Unreleased
+
+## 1.0.1
 
 - Retry transient upstream send failures before answering 502 `request_failed`: connect errors (which never reached the upstream, e.g. MCS/clusterset endpoint churn) are retried for any method, other send errors only for idempotent methods. Default 2 retries with 200ms exponential backoff; tune via `SYNAPSE_PROXY_UPSTREAM_SEND_RETRIES` (0 disables) and `SYNAPSE_PROXY_UPSTREAM_RETRY_BACKOFF_MS`. Retries are counted in the new `synapse_proxy_upstream_retries_total` metric, and both retries and final send failures now log a `tracing` warning (previously a failed send was invisible in logs).
 

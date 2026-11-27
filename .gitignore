@@ -1,9 +1,14 @@
 /target
+/.axonal
 **/*.db
 *.db
-docs
+docs/superpowers/
+docs/node_modules/
+docs/build/
+docs/.docusaurus/
 .claude
 .claire
 service-account.json
 .superpowers
 .DS_Store
+.axonal/

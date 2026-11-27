@@ -1,11 +1,12 @@
 [package]
 name = "synapse-gateway"
-version = "0.5.37"
+version = "2.0.5"
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "OpenAI-compatible LLM router and gateway with streaming, tool calling, multi-provider fallback, native Vertex AI, and per-tenant cost accounting"
 readme = "README.md"
+exclude = ["tests/docs_examples.rs"]
 keywords = ["llm", "gateway", "openai", "vertex-ai", "proxy"]
 categories = ["web-programming::http-server", "api-bindings"]
 

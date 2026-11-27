@@ -10,7 +10,7 @@ members = [
 
 [workspace.package]
 edition = "2021"
-license = "AGPL-3.0-only"
+license = "MPL-2.0"
 repository = "https://github.com/sustentabilitas/synapse-gateway"
 
 [workspace.dependencies]
@@ -29,5 +29,5 @@ futures = "0.3"
 bytes = "1"
 rustls = { version = "0.23", default-features = false, features = ["aws-lc-rs", "std"] }
 rmcp = { version = "2.2", features = ["server", "client", "transport-streamable-http-server", "transport-streamable-http-client-reqwest"] }
-synapse-context = { path = "crates/synapse-context", version = "0.1.0" }
-synapse-a2a = { path = "crates/synapse-a2a", version = "0.2.2" }
+synapse-context = { path = "crates/synapse-context", version = "1.0.0" }
+synapse-a2a = { path = "crates/synapse-a2a", version = "1.0.0" }

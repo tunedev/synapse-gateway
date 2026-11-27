@@ -49,6 +49,12 @@ pub struct GatewayMetrics {
     guard_scans: Counter<u64>,
     guard_matches: Counter<u64>,
     guard_scan_duration: Histogram<f64>,
+    guard_classifier_score: Histogram<f64>,
+    routing_decisions: Counter<u64>,
+    routing_decision_duration: Histogram<f64>,
+    harness_routing_decisions: Counter<u64>,
+    harness_turns: Counter<u64>,
+    harness_turn_duration: Histogram<f64>,
 }
 
 impl Default for GatewayMetrics {
@@ -88,6 +94,23 @@ impl GatewayMetrics {
             guard_scans: meter.u64_counter("synapse_guard_scans_total").build(),
             guard_matches: meter.u64_counter("synapse_guard_matches_total").build(),
             guard_scan_duration: seconds_histogram(meter, "synapse_guard_scan_duration_seconds"),
+            guard_classifier_score: meter
+                .f64_histogram("synapse_guard_classifier_score")
+                .with_boundaries(vec![0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0])
+                .build(),
+            routing_decisions: meter.u64_counter("synapse_routing_decisions_total").build(),
+            routing_decision_duration: seconds_histogram(
+                meter,
+                "synapse_routing_decision_duration_seconds",
+            ),
+            harness_routing_decisions: meter
+                .u64_counter("synapse_harness_routing_decisions_total")
+                .build(),
+            harness_turns: meter.u64_counter("synapse_harness_turns_total").build(),
+            harness_turn_duration: seconds_histogram(
+                meter,
+                "synapse_harness_turn_duration_seconds",
+            ),
         }
     }
 
@@ -188,25 +211,127 @@ impl GatewayMetrics {
             .record(f64::from(state), &[KeyValue::new("name", name)]);
     }
 
-    pub fn guard_scan(&self, policy: &str, outcome: &'static str, secs: f64) {
+    pub fn guard_scan(
+        &self,
+        policy: &str,
+        lane: &'static str,
+        direction: &'static str,
+        outcome: &'static str,
+        secs: f64,
+    ) {
         self.guard_scans.add(
             1,
             &[
                 KeyValue::new("policy", policy.to_string()),
+                KeyValue::new("lane", lane),
+                KeyValue::new("direction", direction),
                 KeyValue::new("outcome", outcome),
             ],
         );
-        self.guard_scan_duration
-            .record(secs, &[KeyValue::new("policy", policy.to_string())]);
+        self.guard_scan_duration.record(
+            secs,
+            &[
+                KeyValue::new("policy", policy.to_string()),
+                KeyValue::new("lane", lane),
+                KeyValue::new("direction", direction),
+            ],
+        );
     }
 
-    pub fn guard_match(&self, policy: &str, scanner: &str, severity: &'static str) {
+    pub fn guard_match(
+        &self,
+        policy: &str,
+        lane: &'static str,
+        direction: &'static str,
+        scanner: &str,
+        severity: &'static str,
+    ) {
         self.guard_matches.add(
             1,
             &[
                 KeyValue::new("policy", policy.to_string()),
+                KeyValue::new("lane", lane),
+                KeyValue::new("direction", direction),
                 KeyValue::new("scanner", scanner.to_string()),
                 KeyValue::new("severity", severity),
+            ],
+        );
+    }
+
+    /// One classifier score for one question of a policy.
+    pub fn guard_classifier_score(&self, policy: &str, question: &str, score: f64) {
+        self.guard_classifier_score.record(
+            score,
+            &[
+                KeyValue::new("policy", policy.to_string()),
+                KeyValue::new("question", question.to_string()),
+            ],
+        );
+    }
+
+    /// One per request to a `jev` route; `tier` is the decided tier.
+    pub fn routing_decision(&self, route: &str, tier: &str, outcome: &'static str) {
+        self.routing_decisions.add(
+            1,
+            &[
+                KeyValue::new("route", route.to_string()),
+                KeyValue::new("tier", tier.to_string()),
+                KeyValue::new("outcome", outcome),
+            ],
+        );
+    }
+
+    /// Latency of one Jev decision call.
+    pub fn routing_decision_duration(&self, route: &str, secs: f64) {
+        self.routing_decision_duration
+            .record(secs, &[KeyValue::new("route", route.to_string())]);
+    }
+
+    /// One per turn on a 2D `jev` harness route.
+    pub fn harness_routing_decision(
+        &self,
+        route: &str,
+        profile: &str,
+        base: &str,
+        tier: &str,
+        outcome: &'static str,
+    ) {
+        self.harness_routing_decisions.add(
+            1,
+            &[
+                KeyValue::new("route", route.to_string()),
+                KeyValue::new("profile", profile.to_string()),
+                KeyValue::new("base", base.to_string()),
+                KeyValue::new("tier", tier.to_string()),
+                KeyValue::new("outcome", outcome),
+            ],
+        );
+    }
+
+    /// One completed or failed UHP harness turn.
+    pub fn harness_turn(
+        &self,
+        route: &str,
+        base: &str,
+        model: &str,
+        status: &'static str,
+        secs: f64,
+    ) {
+        self.harness_turns.add(
+            1,
+            &[
+                KeyValue::new("route", route.to_string()),
+                KeyValue::new("base", base.to_string()),
+                KeyValue::new("model", model.to_string()),
+                KeyValue::new("status", status),
+            ],
+        );
+        self.harness_turn_duration.record(
+            secs,
+            &[
+                KeyValue::new("route", route.to_string()),
+                KeyValue::new("base", base.to_string()),
+                KeyValue::new("status", status),
             ],
         );
     }
@@ -362,8 +487,59 @@ mod tests {
         m.retry_attempt("qwen");
         m.resilience_call("qwen", "success", 0.3);
         m.breaker_transition("qwen", "open", 1);
-        m.guard_scan("strict", "block", 0.001);
-        m.guard_match("strict", "ban_substrings", "block");
+        m.guard_scan("strict", "chat", "input", "block", 0.001);
+        m.guard_match("strict", "chat", "input", "ban_substrings", "block");
+        m.routing_decision("auto", "hard", "decided");
+        m.routing_decision_duration("auto", 0.12);
+        m.harness_routing_decision("auto", "repo_engineering", "claude-code", "hard", "decided");
+        m.harness_turn("auto", "claude-code", "claude-opus-5", "ok", 1.25);
+    }
+
+    #[cfg(feature = "server")]
+    #[test]
+    fn harness_routing_and_turn_instruments_export() {
+        let (m, exporter) = test_metrics();
+        m.harness_routing_decision("auto", "repo_engineering", "claude-code", "hard", "decided");
+        m.harness_turn("auto", "claude-code", "claude-opus-5", "ok", 1.25);
+        let text = scrape(&exporter);
+        assert!(
+            text.contains(
+                r#"synapse_harness_routing_decisions_total{base="claude-code",outcome="decided",profile="repo_engineering",route="auto",tier="hard"} 1"#
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains(
+                r#"synapse_harness_turns_total{base="claude-code",model="claude-opus-5",route="auto",status="ok"} 1"#
+            ),
+            "{text}"
+        );
+        assert!(
+            text.contains("synapse_harness_turn_duration_seconds_bucket"),
+            "{text}"
+        );
+    }
+
+    #[cfg(feature = "server")]
+    #[test]
+    fn routing_decision_instruments_export() {
+        let (m, exporter) = test_metrics();
+        m.routing_decision("auto", "hard", "decided");
+        m.routing_decision_duration("auto", 0.12);
+        let text = scrape(&exporter);
+        assert!(text.contains("synapse_routing_decisions_total"), "{text}");
+        ["route=\"auto\"", "tier=\"hard\"", "outcome=\"decided\""]
+            .iter()
+            .for_each(|label| assert!(text.contains(label), "{label} missing in {text}"));
+        assert!(
+            !text.contains("synapse_routing_decisions_total_total"),
+            "{text}"
+        );
+        assert!(
+            text.contains("synapse_routing_decision_duration_seconds_bucket"),
+            "{text}"
+        );
+        assert!(text.contains("le=\"0.25\""), "{text}");
     }
 
     #[cfg(feature = "server")]
@@ -380,8 +556,10 @@ mod tests {
         m.retry_attempt("qwen");
         m.resilience_call("qwen", "success", 0.3);
         m.breaker_transition("qwen", "open", 1);
-        m.guard_scan("strict", "block", 0.001);
-        m.guard_match("strict", "ban_substrings", "block");
+        m.guard_scan("strict", "chat", "input", "block", 0.001);
+        m.guard_match("strict", "chat", "input", "ban_substrings", "block");
+        m.routing_decision("auto", "hard", "decided");
+        m.routing_decision_duration("auto", 0.12);
         let text = scrape(&exporter);
         for line in [
             r#"synapse_requests_total{lane="standard",model="qwen-max",route="fast",system="dashscope"} 1"#,
@@ -400,9 +578,11 @@ mod tests {
             r#"synapse_resilience_call_duration_seconds_count{label="qwen",outcome="success"} 1"#,
             r#"synapse_resilience_breaker_transitions_total{name="qwen",transition="open"} 1"#,
             r#"synapse_resilience_breaker_state{name="qwen"} 1"#,
-            r#"synapse_guard_scans_total{outcome="block",policy="strict"} 1"#,
-            r#"synapse_guard_matches_total{policy="strict",scanner="ban_substrings",severity="block"} 1"#,
-            r#"synapse_guard_scan_duration_seconds_count{policy="strict"} 1"#,
+            r#"synapse_guard_scans_total{direction="input",lane="chat",outcome="block",policy="strict"} 1"#,
+            r#"synapse_guard_matches_total{direction="input",lane="chat",policy="strict",scanner="ban_substrings",severity="block"} 1"#,
+            r#"synapse_guard_scan_duration_seconds_count{direction="input",lane="chat",policy="strict"} 1"#,
+            r#"synapse_routing_decisions_total{outcome="decided",route="auto",tier="hard"} 1"#,
+            r#"synapse_routing_decision_duration_seconds_count{route="auto"} 1"#,
         ] {
             assert!(
                 text.lines().any(|l| l == line),
